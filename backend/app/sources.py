@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import html
+import logging
 import math
 import re
 from dataclasses import dataclass
@@ -17,7 +19,8 @@ from .config import Settings
 from .ranking import stable_id
 from .schemas import RawTrend
 
-RSS_AGE_LIMIT = timedelta(days=7)
+NEWS_AGE_LIMIT = timedelta(days=7)
+logger = logging.getLogger(__name__)
 
 
 def _clean_text(value: Optional[str], limit: int = 600) -> str:
@@ -93,7 +96,7 @@ class RSSAdapter:
                 continue
             summary = _clean_text(_find_text(entry, ("description", "summary", "content")))
             published_at = _parse_datetime(_find_text(entry, ("pubDate", "published", "date")))
-            if published_at is None or not now - RSS_AGE_LIMIT <= published_at <= now:
+            if published_at is None or not now - NEWS_AGE_LIMIT <= published_at <= now:
                 continue
             tags = []
             for node in entry:
@@ -158,7 +161,7 @@ class AnthropicNewsAdapter:
                     )
                 except ValueError:
                     continue
-            if not now - RSS_AGE_LIMIT <= published_at <= now:
+            if not now - NEWS_AGE_LIMIT <= published_at <= now:
                 continue
 
             items.append(
@@ -176,6 +179,123 @@ class AnthropicNewsAdapter:
             )
         items.sort(key=lambda item: item.published_at, reverse=True)
         return items[:self.settings.max_items_per_source]
+
+
+async def _read_announcement(
+    client: httpx.AsyncClient,
+    publisher: str,
+    href: str,
+    indexed_date: datetime | None = None,
+) -> RawTrend | None:
+    """Read the original headline and the publisher's article or index date."""
+    try:
+        response = await client.get(href)
+        response.raise_for_status()
+    except httpx.HTTPError as error:
+        logger.warning("Could not read %s announcement %s: %s", publisher, href, error)
+        return None
+    if response.url.host != urlsplit(href).hostname:
+        return None
+
+    page = BeautifulSoup(response.text, "html.parser")
+    heading = page.find("h1")
+    title = heading.get_text(" ", strip=True)[:300] if heading else ""
+    date_element = page.select_one("article time[datetime]")
+    published_at = indexed_date
+    if published_at is None and date_element is not None:
+        published_at = _parse_datetime(str(date_element["datetime"]))
+    if len(title) < 3 or published_at is None:
+        logger.warning("Missing headline or publication date for %s announcement %s", publisher, href)
+        return None
+
+    original_url = str(response.url)
+    return RawTrend(
+        id=stable_id(publisher.lower(), original_url, title),
+        title=title,
+        source=publisher,
+        source_kind="Product",
+        category="Models",
+        published_at=published_at,
+        href=original_url,
+        tags=["Announcements"],
+        metrics={"signal": f"{publisher} announcement"},
+    )
+
+
+class XAINewsAdapter:
+    """Collect xAI announcements from the official Grok newsroom."""
+
+    url = "https://grok.com/news"
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    async def collect(self, client: httpx.AsyncClient) -> list[RawTrend]:
+        """Use the newsroom's links and confirm dates on the original posts."""
+        response = await client.get(self.url)
+        response.raise_for_status()
+        page = BeautifulSoup(response.text, "html.parser")
+        links = page.select('a[data-track^="news."][href^="/news/"]')
+        if not links:
+            raise ValueError("Grok newsroom returned no announcement links")
+
+        now = datetime.now(timezone.utc)
+        urls: dict[str, None] = {}
+        for link in links:
+            href = urljoin(self.url, str(link["href"]))
+            date_element = link.find("time")
+            listed_date = _parse_datetime(str(date_element.get("datetime", ""))) if date_element else None
+            if listed_date is None or now - NEWS_AGE_LIMIT <= listed_date <= now:
+                urls[href] = None
+
+        results = await asyncio.gather(*(_read_announcement(client, "xAI", href) for href in urls))
+        items = [item for item in results if item is not None and now - NEWS_AGE_LIMIT <= item.published_at <= now]
+        items.sort(key=lambda item: item.published_at, reverse=True)
+        return items[:self.settings.max_items_per_source]
+
+
+class DeepSeekNewsAdapter:
+    """Collect original releases from the DeepSeek API Docs news index."""
+
+    url = "https://api-docs.deepseek.com/"
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    async def collect(self, client: httpx.AsyncClient) -> list[RawTrend]:
+        """Follow the current News link and read dates from its release sidebar."""
+        response = await client.get(self.url)
+        response.raise_for_status()
+        docs = BeautifulSoup(response.text, "html.parser")
+        news_link = docs.select_one('nav a.ds-section-tab[href^="/news/"]')
+        if news_link is None:
+            raise ValueError("DeepSeek API Docs returned no News link")
+
+        news_url = urljoin(self.url, str(news_link["href"]))
+        response = await client.get(news_url)
+        response.raise_for_status()
+        page = BeautifulSoup(response.text, "html.parser")
+        releases: dict[str, datetime] = {}
+        for link in page.select('a.menu__link[href^="/news/"]'):
+            date_text = re.search(r"[0-9]{4}/[0-9]{2}/[0-9]{2}$", link.get_text(" ", strip=True))
+            if date_text:
+                date = _parse_datetime(date_text[0].replace("/", "-"))
+                if date is not None:
+                    releases[urljoin(self.url, str(link["href"]))] = date
+        if not releases:
+            raise ValueError("DeepSeek news index returned no dated releases")
+
+        now = datetime.now(timezone.utc)
+        recent_releases = sorted(
+            ((href, date) for href, date in releases.items() if now - NEWS_AGE_LIMIT <= date <= now),
+            key=lambda release: release[1],
+            reverse=True,
+        )
+        results = await asyncio.gather(*(
+            _read_announcement(client, "DeepSeek", href, date)
+            for href, date in recent_releases[:self.settings.max_items_per_source]
+        ))
+        return [item for item in results if item is not None]
 
 
 class HuggingFaceAdapter:
@@ -264,6 +384,8 @@ def build_adapters(settings: Settings) -> List[Any]:
     feeds = [FeedConfig(*feed) for feed in settings.rss_feeds]
     return [RSSAdapter(feed, settings) for feed in feeds] + [
         AnthropicNewsAdapter(settings),
+        XAINewsAdapter(settings),
+        DeepSeekNewsAdapter(settings),
         HuggingFaceAdapter(settings),
         GitHubAdapter(settings),
     ]
@@ -273,8 +395,6 @@ async def collect_all(adapters: Iterable[Any], settings: Settings) -> tuple[List
     errors: List[str] = []
     items: List[RawTrend] = []
     async with httpx.AsyncClient(timeout=settings.request_timeout_seconds, follow_redirects=True, headers={"User-Agent": "AI-Radar/0.1 (+https://github.com/SHIJINGLI0206/daily-ai-news)"}) as client:
-        import asyncio
-
         results = await asyncio.gather(*(adapter.collect(client) for adapter in adapters), return_exceptions=True)
     for result in results:
         if isinstance(result, Exception):

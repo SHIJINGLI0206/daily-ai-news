@@ -42,7 +42,7 @@ const utilityItems = [
 ];
 
 const categories: Array<"All" | TrendCategory> = ["All", "Agents", "Models", "Infrastructure", "Research", "Creative"];
-const featuredPublishers = ["Anthropic", "Meta"];
+const featuredPublishers = ["Anthropic", "Meta", "xAI", "DeepSeek"];
 const briefPreviewSize = 10;
 const newsWindowMs = 7 * 24 * 60 * 60 * 1000;
 const briefDate = new Intl.DateTimeFormat("en-NZ", { dateStyle: "full", timeZone: "Pacific/Auckland" });
@@ -239,7 +239,7 @@ export default function Dashboard({ initialFeed }: { initialFeed: TrendFeed | nu
             <aside className="right-rail">
               {publisherUpdates.length > 0 && (
                 <section className="rail-card" aria-labelledby="publisher-updates-heading">
-                  <div className="rail-header"><h3 id="publisher-updates-heading">Latest from Anthropic and Meta</h3></div>
+                  <div className="rail-header"><h3 id="publisher-updates-heading">Latest publisher announcements</h3></div>
                   <ul className="publisher-updates">
                     {publisherUpdates.map((story) => (
                       <li key={story.id}>

@@ -58,7 +58,9 @@ The repository includes a GitHub Actions workflow. Enable GitHub Pages in reposi
 
 `https://shijingli0206.github.io/daily-ai-news/`
 
-The workflow collects public news, Hugging Face, and GitHub results at 7:17 a.m. Auckland time each day, on pushes to `main`, and when run manually from the Actions tab. The news feed shows the past seven days of publisher announcements, newest first, with original links and publication dates in UTC. Anthropic updates come from its [official announcements page](https://www.anthropic.com/news/announcements), and Meta updates come from its [AI Newsroom feed](https://about.fb.com/news/tag/ai/feed/). The dashboard highlights the newest available story from each of those publishers. The dashboard also displays arXiv preprints, models selected by download count, and recently created GitHub repositories. Items without publication dates are skipped. If collection produces zero usable items, the build fails and Pages keeps serving the previous deployment. The workflow requires no provider API credentials.
+The workflow collects public news, Hugging Face, and GitHub results at 7:17 a.m. Auckland time each day, on pushes to `main`, and when run manually from the Actions tab. The news feed shows the past seven days of publisher announcements, newest first, with original links and publication dates in UTC. The dashboard highlights the latest available announcement from [Anthropic](https://www.anthropic.com/news/announcements), [Meta](https://about.fb.com/news/tag/ai/feed/), [xAI](https://grok.com/news), and [DeepSeek](https://api-docs.deepseek.com/).
+
+Grok supplies dates on its individual announcements. DeepSeek supplies dates in its API Docs news index alongside links to the original releases. Items without publication dates are skipped. The dashboard also displays arXiv preprints, models selected by download count, and recently created GitHub repositories. If collection produces zero usable items, the build fails and Pages keeps serving the previous deployment. The workflow requires no provider API credentials.
 
 ## Verification
 
