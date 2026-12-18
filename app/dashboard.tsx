@@ -174,7 +174,8 @@ export default function Dashboard({ initialFeed }: { initialFeed: TrendFeed | nu
   const date = feed ? briefDate.format(snapshotTime) : "";
   const feedStatus = feed ? `Feed checked ${briefTime.format(snapshotTime)} NZ time` : "Feed unavailable";
   const sourceCount = new Set(trendItems.map((trend) => trend.source)).size;
-  const coverage = `${news.length} news stories · ${sourceCount} sources`;
+  const publisherCount = new Set(news.map((trend) => trend.source)).size;
+  const coverage = `${news.length} news stories · ${publisherCount} publishers`;
   const models = modelTrends.slice(0, 4).map((trend) => ({
     name: trend.title,
     org: trend.source,
