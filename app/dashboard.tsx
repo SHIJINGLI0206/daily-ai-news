@@ -42,6 +42,7 @@ const utilityItems = [
 ];
 
 const categories: Array<"All" | TrendCategory> = ["All", "Agents", "Models", "Infrastructure", "Research", "Creative"];
+const featuredPublishers = ["Anthropic", "Meta"];
 const briefPreviewSize = 10;
 const newsWindowMs = 7 * 24 * 60 * 60 * 1000;
 const briefDate = new Intl.DateTimeFormat("en-NZ", { dateStyle: "full", timeZone: "Pacific/Auckland" });
@@ -152,6 +153,9 @@ export default function Dashboard({ initialFeed }: { initialFeed: TrendFeed | nu
     })
     .sort((first, second) => Date.parse(second.published) - Date.parse(first.published));
   const news = publicationOrder.filter((trend) => trend.sourceKind === "Product");
+  const publisherUpdates = featuredPublishers
+    .map((publisher) => news.find((story) => story.source === publisher))
+    .filter((story) => story !== undefined);
   const researchTrends = publicationOrder.filter((trend) => trend.sourceKind === "Research");
   const modelTrends = trendItems.filter((trend) => trend.sourceKind === "Hugging Face");
   const repoTrends = trendItems.filter((trend) => trend.sourceKind === "GitHub");
@@ -164,7 +168,7 @@ export default function Dashboard({ initialFeed }: { initialFeed: TrendFeed | nu
   const view = views[activeNav as keyof typeof views] ?? { items: news, title: "Latest AI news" };
   const filteredTrends = view.items.filter((trend) => {
     const categoryMatch = selectedCategory === "All" || trend.category === selectedCategory;
-    const queryMatch = !query || `${trend.title} ${trend.summary} ${trend.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase());
+    const queryMatch = !query || `${trend.source} ${trend.title} ${trend.summary} ${trend.tags.join(" ")}`.toLowerCase().includes(query.toLowerCase());
     return categoryMatch && queryMatch;
   });
   const visibleTrends = showAllSignals ? filteredTrends : filteredTrends.slice(0, briefPreviewSize);
@@ -233,6 +237,19 @@ export default function Dashboard({ initialFeed }: { initialFeed: TrendFeed | nu
           <section className="dashboard-grid">
             <div className="trend-feed">{visibleTrends.length ? visibleTrends.map((trend) => <TrendCard key={trend.id} trend={trend} saved={saved.includes(trend.id)} onSave={() => toggleSave(trend.id)} />) : <div className="empty-state"><Search size={20} /><strong>{!feed ? "No feed available" : view.items.length ? "No matching results" : "No entries in this edition"}</strong>{view.items.length > 0 && <button onClick={() => { setQuery(""); setSelectedCategory("All"); }}>Clear filters</button>}</div>}</div>
             <aside className="right-rail">
+              {publisherUpdates.length > 0 && (
+                <section className="rail-card" aria-labelledby="publisher-updates-heading">
+                  <div className="rail-header"><h3 id="publisher-updates-heading">Latest from Anthropic and Meta</h3></div>
+                  <ul className="publisher-updates">
+                    {publisherUpdates.map((story) => (
+                      <li key={story.id}>
+                        <span>{story.source} · <time dateTime={story.published}>{formatPublicationDate(story.published)}</time></span>
+                        <a href={story.href} target="_blank" rel="noreferrer">{story.title} <ArrowUpRight size={14} /></a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               <section className="rail-card model-card"><div className="rail-header"><div><div className="section-kicker"><span className="section-number">02</span> DOWNLOADS</div><h3>Popular on Hugging Face</h3></div></div><p className="rail-intro">Models selected by download count.</p><div className="model-list">{!models.length && <p className="rail-intro">No model signals in this edition.</p>}{models.map((model, index) => <a href={model.href} target="_blank" rel="noreferrer" className="model-row" key={model.name}><span className={`model-index model-${model.accent}`}>{String(index + 1).padStart(2, "0")}</span><span className="model-orb" /><span className="model-copy"><strong>{model.name}</strong><small>{model.org} · {model.detail}</small></span><span className={`model-momentum ${model.momentum === "new" ? "new" : ""}`}>{model.momentum}</span></a>)}</div><a href="https://huggingface.co/models?sort=downloads" target="_blank" rel="noreferrer" className="rail-link">Browse models by downloads <ArrowUpRight size={14} /></a></section>
               <section className="rail-card topic-card"><div className="rail-header"><div><div className="section-kicker"><span className="section-number">03</span> YOUR RADAR</div><h3>Explore topics</h3></div><Tags size={16} className="muted-icon" /></div><div className="topic-cloud">{topics.map((topic, index) => <button key={topic} className={`topic-chip topic-${index % 4}`} onClick={() => { setQuery(topic); setSelectedCategory("All"); }}>{topic}</button>)}</div></section>
             </aside>

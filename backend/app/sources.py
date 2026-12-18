@@ -11,6 +11,7 @@ from urllib.parse import quote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 import httpx
+from bs4 import BeautifulSoup
 
 from .config import Settings
 from .ranking import stable_id
@@ -117,6 +118,66 @@ class RSSAdapter:
         return collected[:self.settings.max_items_per_source]
 
 
+class AnthropicNewsAdapter:
+    """Collect dated stories from Anthropic's public announcements page."""
+
+    url = "https://www.anthropic.com/news/announcements"
+
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    async def collect(self, client: httpx.AsyncClient) -> list[RawTrend]:
+        """Read the rendered announcement rows using their public dates."""
+        response = await client.get(self.url)
+        response.raise_for_status()
+        page = BeautifulSoup(response.text, "html.parser")
+        rows = page.select("li[data-listing-row]")
+        if not rows:
+            raise ValueError("Anthropic announcements page returned no article rows")
+
+        now = datetime.now(timezone.utc)
+        items = []
+        for row in rows:
+            heading = row.select_one("a[href] h3")
+            time_element = row.find("time")
+            if heading is None or time_element is None:
+                continue
+            title = heading.get_text(" ", strip=True)[:300]
+            link = heading.find_parent("a", href=True)
+            if link is None or len(title) < 3:
+                continue
+            href = urljoin(str(response.url), str(link["href"]))
+            if urlsplit(href).hostname not in {"www.anthropic.com", "anthropic.com", "claude.com", "www.claude.com"}:
+                continue
+
+            published_at = _parse_datetime(str(time_element.get("datetime", "")))
+            if published_at is None:
+                try:
+                    published_at = datetime.strptime(time_element.get_text(strip=True), "%b %d, %Y").replace(
+                        tzinfo=timezone.utc
+                    )
+                except ValueError:
+                    continue
+            if not now - RSS_AGE_LIMIT <= published_at <= now:
+                continue
+
+            items.append(
+                RawTrend(
+                    id=stable_id("anthropic", href, title),
+                    title=title,
+                    source="Anthropic",
+                    source_kind="Product",
+                    category="Models",
+                    published_at=published_at,
+                    href=href,
+                    tags=["Announcements"],
+                    metrics={"signal": "Anthropic announcement"},
+                )
+            )
+        items.sort(key=lambda item: item.published_at, reverse=True)
+        return items[:self.settings.max_items_per_source]
+
+
 class HuggingFaceAdapter:
     url = "https://huggingface.co/api/models"
 
@@ -201,7 +262,11 @@ class GitHubAdapter:
 
 def build_adapters(settings: Settings) -> List[Any]:
     feeds = [FeedConfig(*feed) for feed in settings.rss_feeds]
-    return [RSSAdapter(feed, settings) for feed in feeds] + [HuggingFaceAdapter(settings), GitHubAdapter(settings)]
+    return [RSSAdapter(feed, settings) for feed in feeds] + [
+        AnthropicNewsAdapter(settings),
+        HuggingFaceAdapter(settings),
+        GitHubAdapter(settings),
+    ]
 
 
 async def collect_all(adapters: Iterable[Any], settings: Settings) -> tuple[List[RawTrend], List[str]]:

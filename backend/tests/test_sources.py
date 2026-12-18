@@ -5,7 +5,7 @@ import pytest
 
 from app.config import Settings
 from app.ranking import rank_items
-from app.sources import FeedConfig, HuggingFaceAdapter, RSSAdapter
+from app.sources import AnthropicNewsAdapter, FeedConfig, HuggingFaceAdapter, RSSAdapter
 
 
 @pytest.mark.asyncio
@@ -55,3 +55,31 @@ async def test_downloads_do_not_make_an_old_model_a_new_release() -> None:
     assert [item.title for item in items] == ["example/old-model"]
     assert items[0].published_at.date().isoformat() == "2022-03-02"
     assert items[0].metrics["signal"] == "50,000 downloads"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_uses_dated_announcements_from_official_links() -> None:
+    now = datetime.now(timezone.utc)
+    yesterday = now - timedelta(days=1)
+    recent = yesterday.strftime("%b %d, %Y")
+    stale = (now - timedelta(days=8)).strftime("%b %d, %Y")
+    feed = f"""<ul>
+        <li data-listing-row="stale">
+            <a href="/news/stale"><h3>Old announcement</h3></a><time>{stale}</time>
+        </li>
+        <li data-listing-row="latest">
+            <a href="/release"><span><h3>New announcement</h3></span></a><time>{recent}</time>
+        </li>
+        <li data-listing-row="external">
+            <a href="https://example.com/news"><h3>Unofficial headline</h3></a><time>{recent}</time>
+        </li>
+        <li data-listing-row="undated"><a href="/news/undated"><h3>Missing date</h3></a></li>
+    </ul>"""
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=feed))
+    async with httpx.AsyncClient(transport=transport) as client:
+        items = await AnthropicNewsAdapter(Settings.from_env()).collect(client)
+
+    assert [item.title for item in items] == ["New announcement"]
+    assert items[0].source == "Anthropic"
+    assert items[0].href == "https://www.anthropic.com/release"
+    assert items[0].published_at.date() == yesterday.date()
