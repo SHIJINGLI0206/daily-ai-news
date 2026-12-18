@@ -109,22 +109,12 @@ def rank_items(items: Iterable[RawTrend], now: Optional[datetime] = None) -> Lis
                 source=item.source,
                 source_kind=item.source_kind,
                 score=score,
-                published=_published_label(item.published_at, current_time),
+                published=_utc(item.published_at).isoformat(),
                 tags=item.tags[:5],
                 href=item.href,
             )
         )
     return ranked
-
-
-def _published_label(published_at: datetime, now: datetime) -> str:
-    age_hours = max(0, int((_utc(now) - _utc(published_at)).total_seconds() // 3600))
-    if age_hours < 1:
-        return "Today · just now"
-    if age_hours < 24:
-        return f"Today · {age_hours}h ago"
-    age_days = age_hours // 24
-    return f"{age_days}d ago"
 
 
 def stable_id(source: str, href: str, title: str) -> str:

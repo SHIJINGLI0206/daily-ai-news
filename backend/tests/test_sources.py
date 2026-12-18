@@ -1,0 +1,57 @@
+from datetime import datetime, timedelta, timezone
+
+import httpx
+import pytest
+
+from app.config import Settings
+from app.ranking import rank_items
+from app.sources import FeedConfig, HuggingFaceAdapter, RSSAdapter
+
+
+@pytest.mark.asyncio
+async def test_rss_keeps_only_recent_dated_stories_in_publication_order() -> None:
+    now = datetime.now(timezone.utc)
+    newest = now - timedelta(hours=2)
+    older = now - timedelta(days=3)
+    stale = now - timedelta(days=8)
+    future = now + timedelta(days=1)
+    feed = f"""<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry><title>Older story</title><link href="/older"/>
+            <published>{older.isoformat()}</published></entry>
+        <entry><title>Update only</title><link href="/updated"/>
+            <updated>{newest.isoformat()}</updated></entry>
+        <entry><title>Invalid date</title><link href="/invalid"/>
+            <published>unknown</published></entry>
+        <entry><title>Stale story</title><link href="/stale"/>
+            <published>{stale.isoformat()}</published></entry>
+        <entry><title>Future story</title><link href="/future"/>
+            <published>{future.isoformat()}</published></entry>
+        <entry><title>Newest story</title><link rel="self" href="/metadata"/>
+            <link href="/newest"/><published>{newest.isoformat()}</published></entry>
+    </feed>"""
+    adapter = RSSAdapter(
+        FeedConfig("test", "Test publisher", "https://example.com/feed", "Models"),
+        Settings.from_env(),
+    )
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, text=feed))
+    async with httpx.AsyncClient(transport=transport) as client:
+        items = await adapter.collect(client)
+
+    assert [item.title for item in items] == ["Newest story", "Older story"]
+    assert items[0].href == "https://example.com/newest"
+    assert rank_items(items, now)[0].published == newest.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_downloads_do_not_make_an_old_model_a_new_release() -> None:
+    model_data = [
+        {"id": "example/old-model", "downloads": 50_000, "createdAt": "2022-03-02T23:29:04Z"},
+        {"id": "example/missing-date", "downloads": 90_000},
+    ]
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=model_data))
+    async with httpx.AsyncClient(transport=transport) as client:
+        items = await HuggingFaceAdapter(Settings.from_env()).collect(client)
+
+    assert [item.title for item in items] == ["example/old-model"]
+    assert items[0].published_at.date().isoformat() == "2022-03-02"
+    assert items[0].metrics["signal"] == "50,000 downloads"

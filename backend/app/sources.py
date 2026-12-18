@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import html
-import json
 import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 import httpx
@@ -16,6 +15,8 @@ import httpx
 from .config import Settings
 from .ranking import stable_id
 from .schemas import RawTrend
+
+RSS_AGE_LIMIT = timedelta(days=7)
 
 
 def _clean_text(value: Optional[str], limit: int = 600) -> str:
@@ -25,16 +26,16 @@ def _clean_text(value: Optional[str], limit: int = 600) -> str:
     return re.sub(r"\s+", " ", without_tags).strip()[:limit]
 
 
-def _parse_datetime(value: Optional[str]) -> datetime:
+def _parse_datetime(value: Optional[str]) -> datetime | None:
     if not value:
-        return datetime.now(timezone.utc)
+        return None
     try:
         parsed = parsedate_to_datetime(value)
     except (TypeError, ValueError, OverflowError):
         try:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except ValueError:
-            return datetime.now(timezone.utc)
+            return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
@@ -70,16 +71,29 @@ class RSSAdapter:
         root = ElementTree.fromstring(response.text)
         entries = [node for node in root.iter() if node.tag.rsplit("}", 1)[-1] in {"item", "entry"}]
         collected: List[RawTrend] = []
-        for entry in entries[: self.settings.max_items_per_source]:
+        now = datetime.now(timezone.utc)
+        for entry in entries:
             title = _clean_text(_find_text(entry, ("title",)), 300)
             href = _find_text(entry, ("link", "id"))
-            link_element = next((node for node in entry if node.tag.rsplit("}", 1)[-1] == "link"), None)
+            link_element = next(
+                (
+                    node for node in entry
+                    if node.tag.rsplit("}", 1)[-1] == "link"
+                    and node.get("rel", "alternate") == "alternate"
+                ),
+                None,
+            )
             if link_element is not None:
                 href = link_element.attrib.get("href", href)
-            if not title or not href:
+            if len(title) < 3 or not href:
+                continue
+            href = urljoin(str(response.url), href)
+            if self.feed.source_id == "github-blog" and not urlsplit(href).path.startswith("/ai-and-ml/"):
                 continue
             summary = _clean_text(_find_text(entry, ("description", "summary", "content")))
-            published_at = _parse_datetime(_find_text(entry, ("pubDate", "published", "updated")))
+            published_at = _parse_datetime(_find_text(entry, ("pubDate", "published", "date")))
+            if published_at is None or not now - RSS_AGE_LIMIT <= published_at <= now:
+                continue
             tags = []
             for node in entry:
                 if node.tag.rsplit("}", 1)[-1] == "category" and node.text:
@@ -99,7 +113,8 @@ class RSSAdapter:
                     metrics={"velocity": 0.42, "novelty": 0.72, "corroboration": 0.25, "signal": f"{self.feed.source} update"},
                 )
             )
-        return collected
+        collected.sort(key=lambda item: item.published_at, reverse=True)
+        return collected[:self.settings.max_items_per_source]
 
 
 class HuggingFaceAdapter:
@@ -109,28 +124,35 @@ class HuggingFaceAdapter:
         self.settings = settings
 
     async def collect(self, client: httpx.AsyncClient) -> List[RawTrend]:
-        response = await client.get(self.url, params={"sort": "downloads", "direction": -1, "limit": self.settings.max_items_per_source})
+        response = await client.get(
+            self.url,
+            params={
+                "sort": "downloads",
+                "direction": -1,
+                "limit": self.settings.max_items_per_source,
+                "expand[]": ["createdAt", "downloads", "pipeline_tag"],
+            },
+        )
         response.raise_for_status()
         models = response.json()
         items: List[RawTrend] = []
         for model in models:
             model_id = model.get("id")
-            if not model_id:
+            created_at = _parse_datetime(model.get("createdAt"))
+            if not model_id or created_at is None:
                 continue
             downloads = float(model.get("downloads") or 0)
-            last_modified = _parse_datetime(model.get("lastModified"))
             velocity = max(0.22, min(1.0, math.log1p(downloads) / math.log1p(1_000_000)))
             items.append(
                 RawTrend(
                     id=stable_id("huggingface", model_id, model_id),
-                    title=f"{model_id} is trending on Hugging Face",
-                    summary=f"{model_id} has {int(downloads):,} recent downloads. Review its model card before using it in production.",
-                    source="Hugging Face Trending",
+                    title=model_id,
+                    source="Hugging Face",
                     source_kind="Hugging Face",
                     category="Models",
-                    published_at=last_modified,
+                    published_at=created_at,
                     href=f"https://huggingface.co/{quote(model_id, safe='/')}",
-                    tags=["Open weights", model.get("pipeline_tag") or "Model"],
+                    tags=[model.get("pipeline_tag") or "Model"],
                     metrics={"velocity": velocity, "novelty": 0.76, "corroboration": 0.2, "engagement": downloads, "signal": f"{int(downloads):,} downloads"},
                 )
             )
@@ -152,10 +174,10 @@ class GitHubAdapter:
         for repository in repositories:
             name = repository.get("full_name")
             href = repository.get("html_url")
-            if not name or not href:
+            created_at = _parse_datetime(repository.get("created_at"))
+            if not name or not href or created_at is None:
                 continue
             stars = float(repository.get("stargazers_count") or 0)
-            created_at = _parse_datetime(repository.get("created_at"))
             age_days = max(1.0, (datetime.now(timezone.utc) - created_at).total_seconds() / 86400)
             star_velocity = stars / age_days
             velocity = max(0.2, min(1.0, math.log1p(star_velocity * 10) / math.log1p(1_000)))
@@ -163,9 +185,9 @@ class GitHubAdapter:
             items.append(
                 RawTrend(
                     id=stable_id("github", href, name),
-                    title=f"{name} is rising on GitHub",
-                    summary=description or "An AI engineering repository gaining developer attention.",
-                    source="GitHub Trending",
+                    title=name,
+                    summary=description,
+                    source="GitHub",
                     source_kind="GitHub",
                     category="Agents" if "agent" in f"{name} {description}".lower() else "Infrastructure",
                     published_at=created_at,

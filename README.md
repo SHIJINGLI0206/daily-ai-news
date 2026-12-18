@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The dashboard uses the latest local snapshot if present and shows a sample edition otherwise. To collect a local snapshot from the project root:
+Open [http://localhost:3000](http://localhost:3000). The dashboard shows the latest local snapshot or an empty feed until one is available. To collect a local snapshot from the project root:
 
 ```bash
 python3 -m venv .venv
@@ -58,7 +58,7 @@ The repository includes a GitHub Actions workflow. Enable GitHub Pages in reposi
 
 `https://shijingli0206.github.io/daily-ai-news/`
 
-The workflow collects public RSS, Hugging Face, and GitHub results at 7:17 a.m. Auckland time each day, on pushes to `main`, and when run manually from the Actions tab. It embeds the ranked snapshot in the static export. If collection produces zero usable items, the build fails and Pages keeps serving the previous deployment. The workflow uses public data sources and requires no provider API credentials.
+The workflow collects public RSS, Hugging Face, and GitHub results at 7:17 a.m. Auckland time each day, on pushes to `main`, and when run manually from the Actions tab. The news feed shows the past seven days of publisher announcements, newest first, with original links and publication dates in UTC. The dashboard also displays arXiv preprints, models selected by download count, and recently created GitHub repositories. Items without publication dates are skipped. If collection produces zero usable items, the build fails and Pages keeps serving the previous deployment. The workflow requires no provider API credentials.
 
 ## Verification
 

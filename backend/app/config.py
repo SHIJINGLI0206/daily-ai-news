@@ -7,8 +7,12 @@ from typing import Optional, Tuple
 
 
 DEFAULT_RSS_FEEDS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("openai", "OpenAI", "https://openai.com/news/rss.xml", "Models"),
+    ("google-ai", "Google AI", "https://blog.google/innovation-and-ai/technology/ai/rss/", "Models"),
+    ("google-gemini", "Google AI", "https://blog.google/innovation-and-ai/products/gemini-app/rss/", "Models"),
+    ("deepmind", "Google DeepMind", "https://deepmind.google/blog/rss.xml", "Models"),
     ("aws-ml", "AWS Machine Learning", "https://aws.amazon.com/blogs/machine-learning/feed/", "Infrastructure"),
-    ("github-blog", "GitHub Blog", "https://github.blog/feed/", "Agents"),
+    ("github-blog", "GitHub Blog", "https://blog.github.com/feed/", "Agents"),
     ("arxiv-ai", "arXiv cs.AI", "https://rss.arxiv.org/rss/cs.AI", "Research"),
 )
 
