@@ -6,15 +6,20 @@ AI Radar is a dark, reading-first knowledge dashboard for daily AI trend briefs.
 
 ```bash
 npm install
-cp .env.example .env.local
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The current release uses local TypeScript seed data, so the dashboard is usable without API credentials or a backend.
+Open [http://localhost:3000](http://localhost:3000). The dashboard uses the latest local snapshot if present and shows a sample edition otherwise. To collect a local snapshot from the project root:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements.txt
+PYTHONPATH=backend .venv/bin/python -m app.export_trends data/trends.json
+```
 
 ## Architecture
 
-- `app/page.tsx` — client dashboard shell and lightweight interactions (search, filters, bookmarks, responsive navigation).
+- `app/page.tsx` and `app/dashboard.tsx` — snapshot loading and the interactive dashboard.
 - `lib/types.ts` — shared domain types for trends, models, papers, repositories, and media.
 - `lib/seed-data.ts` — safe, local seed content based on the September 2026 daily AI briefs.
 - `lib/services.ts` — typed `TrendService` interface, mock implementation, and API client boundary.
@@ -34,16 +39,16 @@ The intended production path is a Python/FastAPI service behind `NEXT_PUBLIC_API
 4. Redis handles ingestion locks, cached ranking results, and short-lived feed responses.
 5. A ranking pipeline scores recency, source quality, velocity, novelty, and user topic affinity while suppressing repeated stories unless there is a material update.
 
-The browser must never receive provider API keys. Future credentials belong in the FastAPI deployment environment or a managed secret store. `.env*` files are ignored, with `.env.example` kept as the safe contract.
+Store provider credentials in macOS Keychain for local use or a hosting provider's runtime secret manager for a hosted backend. Use `NEXT_PUBLIC_*` only for browser-safe settings. Git ignores local `.env` files and the generated snapshot.
 
 ## Run the FastAPI service locally
 
 ```bash
-cp backend/.env.example backend/.env
-PYTHONPATH=backend uvicorn app.main:app --reload --port 8000 --env-file backend/.env
+AI_RADAR_INGESTION_TOKEN="$(security find-generic-password -a "$USER" -s ai-radar.local-ingestion-token -w)" \
+  PYTHONPATH=backend .venv/bin/uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-The API exposes `/health`, `/api/trends`, `/api/ingestion/status`, and `POST /api/ingestion/run`. By default the service schedules ingestion for 07:00 in `Pacific/Auckland`; set `AI_RADAR_INGESTION_ON_STARTUP=true` when you want one immediate run during local testing. The initial adapters use public RSS feeds plus public Hugging Face and GitHub endpoints; no API keys are required, though GitHub tokens can be added later for higher rate limits.
+The macOS command loads the local ingestion token from Keychain. The token protects `POST /api/ingestion/run` and belongs in the `X-Ingestion-Token` header when triggering that route. The API also exposes `/health`, `/api/trends`, and `/api/ingestion/status`. Set `AI_RADAR_INGESTION_ON_STARTUP=true` for an immediate run during local testing. To connect the local dashboard to FastAPI, set `NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api` in `.env.local`.
 
 The ranking score is intentionally transparent: 25% freshness, 25% momentum, 20% novelty, 15% source quality, 10% cross-source corroboration, and 5% user affinity, minus a repeat penalty. Exact URL/title duplicates are removed before ranking, and engagement is used as a tie-breaker for model and repository momentum.
 
@@ -53,7 +58,7 @@ The repository includes a GitHub Actions workflow. Enable GitHub Pages in reposi
 
 `https://shijingli0206.github.io/daily-ai-news/`
 
-GitHub Pages serves the local seed data unless `NEXT_PUBLIC_API_BASE_URL` is configured to point at a deployed FastAPI service.
+The workflow collects public RSS, Hugging Face, and GitHub results at 7:17 a.m. Auckland time each day, on pushes to `main`, and when run manually from the Actions tab. It embeds the ranked snapshot in the static export. If collection produces zero usable items, the build fails and Pages keeps serving the previous deployment. The workflow uses public data sources and requires no provider API credentials.
 
 ## Verification
 
